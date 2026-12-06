@@ -1,3 +1,40 @@
+/*
+ * Original Work Copyright 2013-2015 µg Project Team.
+ * Modifications and additions Copyright (c) 2026 Morphe.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package app.morphe.pot.helper.potokens;
+
+import android.app.Service;
+import android.content.Intent;
+import android.os.IBinder;
+import android.os.Parcel;
+import android.os.RemoteException;
+import android.util.Log;
+
+import com.google.android.gms.common.Feature;
+import com.google.android.gms.common.api.Status;
+import com.google.android.gms.common.api.internal.IStatusCallback;
+import com.google.android.gms.common.internal.ConnectionInfo;
+import com.google.android.gms.common.internal.GetServiceRequest;
+import com.google.android.gms.common.internal.IGmsCallbacks;
+import com.google.android.gms.common.internal.IGmsServiceBroker;
+import com.google.android.gms.common.internal.ValidateAccountRequest;
+import com.google.android.gms.potokens.PoToken;
+import com.google.android.gms.potokens.internal.IPoTokensService;
+import com.google.android.gms.potokens.internal.ITokenCallbacks;
 import { base64ToU8, BgError, u8ToBase64 } from '../utils/helpers.js';
 import type { IntegrityTokenData, MintCallback, WebPoSignalOutput } from '../utils/types.js';
 
