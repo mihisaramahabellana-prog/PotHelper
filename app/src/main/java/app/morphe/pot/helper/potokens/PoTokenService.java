@@ -1,96 +1,159 @@
-/*
- * Original Work Copyright 2013-2015 µg Project Team.
- * Modifications and additions Copyright (c) 2026 Morphe.
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
+import { base64ToU8, BgError, u8ToBase64 } from '../utils/helpers.js';
+import type { IntegrityTokenData, MintCallback, WebPoSignalOutput } from '../utils/types.js';
+
+/**
+ * Represents a Web Proof of Origin Token minter.
  */
+export class WebPoMinter {
+  private readonly mintCallback: MintCallback;
 
-package app.morphe.pot.helper.potokens;
+  constructor(mintCallback: MintCallback) {
+    this.mintCallback = mintCallback;
+  }
 
-import android.app.Service;
-import android.content.Intent;
-import android.os.IBinder;
-import android.os.Parcel;
-import android.os.RemoteException;
-import android.util.Log;
+  /**
+   * Factory method to create a WebPoMinter instance.
+   * @param integrityTokenResponse - The integrity token response object.
+   * @param webPoSignalOutput - The output array containing the minter function.
+   */
+  public static async create(
+    integrityTokenResponse: IntegrityTokenData,
+    webPoSignalOutput: WebPoSignalOutput
+  ): Promise<WebPoMinter> {
+    const getMinter = webPoSignalOutput[0];
 
-import com.google.android.gms.common.Feature;
-import com.google.android.gms.common.api.Status;
-import com.google.android.gms.common.api.internal.IStatusCallback;
-import com.google.android.gms.common.internal.ConnectionInfo;
-import com.google.android.gms.common.internal.GetServiceRequest;
-import com.google.android.gms.common.internal.IGmsCallbacks;
-import com.google.android.gms.common.internal.IGmsServiceBroker;
-import com.google.android.gms.common.internal.ValidateAccountRequest;
-import com.google.android.gms.potokens.PoToken;
-import com.google.android.gms.potokens.internal.IPoTokensService;
-import com.google.android.gms.potokens.internal.ITokenCallbacks;
+    if (!getMinter)
+      throw new BgError('PMD:Undefined');
 
-public class PoTokenService extends Service {
-    private static final String TAG = "morphe: PoTokensService";
-    private final Feature[] feature = { new Feature("PO_TOKENS", 1) };
-    private final ConnectionInfo connectionInfo = new ConnectionInfo(feature);
-    private final IGmsServiceBroker broker;
+    if (!integrityTokenResponse.integrityToken)
+      throw new BgError('No integrity token provided', { integrityTokenResponse });
 
-    public PoTokenService() {
-        broker = new IGmsServiceBroker.Stub() {
-            @Override
-            public void getService(IGmsCallbacks callback, GetServiceRequest request) throws RemoteException {
-                int serviceId = request.serviceId;
-                if (serviceId == 285 || serviceId == -1) {
-                    handleServiceRequest(callback, request);
-                } else {
-                    Log.d(TAG, "Service not supported: " + request);
-                    throw new IllegalArgumentException("Service not supported: " + request.serviceId);
-                }
-            }
+    const mintCallback = await getMinter(base64ToU8(integrityTokenResponse.integrityToken));
 
-            public void handleServiceRequest(IGmsCallbacks callback, GetServiceRequest request) throws RemoteException {
-                Log.d(TAG, "bound by: " + request);
+    if (!(mintCallback instanceof Function))
+      throw new BgError('APF:Failed');
 
-                IPoTokensService.Stub serviceImpl = new IPoTokensService.Stub() {
+    return new WebPoMinter(mintCallback);
+  }
 
-                    @Override
-                    public void responseStatus(IStatusCallback callback, int code) throws RemoteException {
-                        callback.onResult(Status.SUCCESS);
-                    }
+  /**
+   * Mints a proof and returns it as a web-safe base64 string.
+   * @param contentBinding - A Visitor ID, Video ID, or Data Sync ID.
+   */
+  public async mintAsWebsafeString(contentBinding: string): Promise<string> {
+    return u8ToBase64(await this.mint(contentBinding), true);
+  }
 
-                    @Override
-                    public void responseStatusToken(ITokenCallbacks callback, int code, byte[] bytes) throws RemoteException {
-                        callback.responseToken(Status.SUCCESS, new PoToken(PoTokenServiceImpl.buildPoTokenResult(bytes)));
-                    }
-                };
+  /**
+   * Mints a proof and returns it as a Uint8Array.
+   * @param contentBinding - A Visitor ID, Video ID, or Data Sync ID.
+   */
+  public async mint(contentBinding: string): Promise<Uint8Array> {
+    const result = await this.mintCallback(new TextEncoder().encode(contentBinding));
 
-                callback.onPostInitCompleteWithConnectionInfo(0, serviceImpl.asBinder(), connectionInfo);
-            }
+    if (!result)
+      throw new BgError('YNJ:Undefined');
 
-            @Override
-            public void validateAccount(IGmsCallbacks callback, ValidateAccountRequest request) {
-                throw new IllegalArgumentException("ValidateAccountRequest not supported");
-            }
+    if (!(result instanceof Uint8Array))
+      throw new BgError('ODM:Invalid');
 
-            @Override
-            public boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
-                if (super.onTransact(code, data, reply, flags)) return true;
-                Log.d(TAG, "onTransact [unknown]: " + code + ", " + data + ", " + flags);
-                return false;
-            }
-        };
-    }
+    return result;
+  }
+}
 
-    @Override
-    public IBinder onBind(Intent intent) {
-        Log.d(TAG, "onBind: " + intent);
-        return broker.asBinder();
-    }
+/**
+ * Creates a cold start token. This can be used while `sps` (StreamProtectionStatus) is 2, but will not work once it changes to 3.
+ * @param contentBinding - A Visitor ID, Video ID, or Data Sync ID.
+ * @param clientState - An integer representing the client state. Defaults to 1.
+ */
+export function createColdStartToken(contentBinding: string, clientState?: number): string {
+  const contentBindingBytes = new TextEncoder().encode(contentBinding);
+  const timestamp = Math.floor(Date.now() / 1000);
+  const randomKeys = [ Math.floor(Math.random() * 256), Math.floor(Math.random() * 256) ];
+
+  // NOTE: The "0" value before the client state is supposed to be someVal & 0xFF.
+  // It is always 0 though, so I didn't bother investigating further.
+  const header = randomKeys.concat(
+    [
+      0, (clientState ?? 1)
+    ],
+    [
+      (timestamp >> 24) & 0xFF,
+      (timestamp >> 16) & 0xFF,
+      (timestamp >> 8) & 0xFF,
+      timestamp & 0xFF
+    ]
+  );
+
+  const packet = new Uint8Array(2 + header.length + contentBindingBytes.length);
+
+  packet[0] = 34;
+  packet[1] = header.length + contentBindingBytes.length;
+
+  packet.set(header, 2);
+  packet.set(contentBindingBytes, 2 + header.length);
+
+  const payload = packet.subarray(2);
+
+  const keyLength = randomKeys.length;
+
+  for (let i = keyLength; i < payload.length; i++) {
+    payload[i] ^= payload[i % keyLength];
+  }
+
+  return u8ToBase64(packet, true);
+}
+
+export interface ContentBindingData {
+  contentBinding: string;
+  timestamp: number;
+  unknownVal: number;
+  clientState: number;
+  keys: number[];
+  date: Date;
+};
+
+/**
+ * Decodes a cold start token.
+ * @param token - The cold start token to decode.
+ */
+export function decodeColdStartToken(token: string): ContentBindingData {
+  const packet = base64ToU8(token);
+
+  const payloadLength = packet[1];
+  const totalPacketLength = 2 + payloadLength;
+
+  if (packet.length !== totalPacketLength)
+    throw new BgError('Invalid packet length.', { packetLength: packet.length, expectedLength: totalPacketLength });
+
+  const payload = packet.subarray(2);
+
+  // Decrypt the payload by reversing the XOR operation.
+  const keyLength = 2;
+  for (let i = keyLength; i < payload.length; ++i) {
+    payload[i] ^= payload[i % keyLength];
+  }
+
+  const keys = [ payload[0], payload[1] ];
+
+  const unknownVal = payload[2]; // This is the masked prop mentioned in the function above.
+  const clientState = payload[3];
+
+  const timestamp =
+    (payload[4] << 24) |
+    (payload[5] << 16) |
+    (payload[6] << 8) |
+    payload[7];
+
+  const date = new Date(timestamp * 1000);
+  const contentBinding = new TextDecoder().decode(payload.subarray(8));
+
+  return {
+    contentBinding,
+    timestamp,
+    unknownVal,
+    clientState,
+    keys,
+    date
+  };
 }
